@@ -22,7 +22,7 @@ func TestBuildCaddyConfig_TCPRoutesGoToLayer4(t *testing.T) {
 	mustContain(t, blob, `"sni":["paris.eu-de-1.anway.clowk.in"]`)
 	mustContain(t, blob, `"sni":["roma.eu-de-1.anway.clowk.in"]`)
 	mustContain(t, blob, `"dial":["paris-0:7419"]`)
-	mustContain(t, blob, `{"handler":"tls"},{"handler":"proxy"`)
+	mustContain(t, blob, `{"connection_policies":[{"alpn":["http/1.1"]}],"handler":"tls"},{"handler":"proxy"`)
 	mustContain(t, blob, `"automate":["paris.eu-de-1.anway.clowk.in","roma.eu-de-1.anway.clowk.in"]`)
 
 	httpRoutes := cfg["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["voodu"].(map[string]any)["routes"].([]map[string]any)

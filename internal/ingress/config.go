@@ -250,12 +250,21 @@ func layer4Route(r Route) map[string]any {
 		}
 	}
 
+	// The proxy sends plain TCP, so it cannot speak HTTP/2 for the
+	// upstream. Offer only http/1.1 in ALPN: when Caddy offers h2, an
+	// HTTP/2 client (Go, curl) sends h2 frames to an HTTP/1.1 upstream
+	// and the request fails.
+	terminate := map[string]any{
+		"handler":             "tls",
+		"connection_policies": []map[string]any{{"alpn": []string{"http/1.1"}}},
+	}
+
 	return map[string]any{
 		"match": []map[string]any{
 			{"tls": map[string]any{"sni": []string{r.Host}}},
 		},
 		"handle": []map[string]any{
-			{"handler": "tls"},
+			terminate,
 			proxy,
 		},
 	}
