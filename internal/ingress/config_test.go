@@ -291,6 +291,38 @@ func TestBuildCaddyConfig_VersionedAPIFanOut(t *testing.T) {
 	mustContain(t, blob, `"path":["/api/v2","/api/v2/*"]`)
 }
 
+func TestBuildCaddyConfig_SharedHostLongestPathFirst(t *testing.T) {
+	// api owns the host (no location) and turbo takes one path of it.
+	// api sorts first by name, so without the order its catch-all would
+	// take /v3/newCall too.
+	routes := []Route{
+		{App: "ws-api", Host: "52.67.32.220", Upstream: "api:8080", TLSProvider: "letsencrypt", TLSEmail: "ops@x.com"},
+		{
+			App: "ws-turbo", Host: "52.67.32.220", Upstream: "turbo:8090",
+			TLSProvider: "letsencrypt", TLSEmail: "ops@x.com",
+			Locations: []Location{{Path: "/v3"}, {Path: "/v3/newCall"}},
+		},
+	}
+
+	blob := marshal(t, BuildCaddyConfig(routes))
+
+	newCall := strings.Index(blob, `"path":["/v3/newCall","/v3/newCall/*"]`)
+	v3 := strings.Index(blob, `"path":["/v3","/v3/*"]`)
+	api := strings.Index(blob, `"dial":"api:8080"`)
+
+	if newCall < 0 || v3 < 0 || api < 0 {
+		t.Fatalf("missing routes: %s", blob)
+	}
+
+	if !(newCall < v3 && v3 < api) {
+		t.Errorf("want /v3/newCall, then /v3, then the catch-all of api: %s", blob)
+	}
+
+	if strings.Count(blob, `"52.67.32.220"`) != 4 {
+		t.Errorf("the host must be once in the tls policy (3 routes + 1 subject): %s", blob)
+	}
+}
+
 func TestBuildCaddyConfig_MultiUpstreamEmitsLBPolicy(t *testing.T) {
 	// Replicas = 2 → two dials + selection_policy. Default policy is
 	// round_robin when the operator didn't set one explicitly.

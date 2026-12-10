@@ -2,6 +2,7 @@ package ingress
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -57,9 +58,7 @@ const AccessLogPath = "/var/log/caddy/access.log"
 // needs to opt out, the right move is a future plugin env flag
 // (VOODU_CADDY_DISABLE_ACCESS_LOG=true) wired through BuildCaddyConfig.
 func BuildCaddyConfig(routes []Route) map[string]any {
-	httpRoutes := make([]map[string]any, 0, len(routes))
-
-	var tcpRoutes []Route
+	var tcpRoutes, webRoutes []Route
 
 	for _, r := range routes {
 		if r.IsTCP() {
@@ -68,8 +67,10 @@ func BuildCaddyConfig(routes []Route) map[string]any {
 			continue
 		}
 
-		httpRoutes = append(httpRoutes, caddyRoutesFor(r)...)
+		webRoutes = append(webRoutes, r)
 	}
+
+	httpRoutes := orderedHTTPRoutes(webRoutes)
 
 	cfg := map[string]any{
 		// Admin API must be re-declared on every /load because Caddy
@@ -268,6 +269,69 @@ func layer4Route(r Route) map[string]any {
 			proxy,
 		},
 	}
+}
+
+// orderedHTTPRoutes expands the routes into Caddy routes and orders them
+// so the first match is the right one. Hosts keep the order of
+// sortRoutes (an exact host before a wildcard that covers it). Inside
+// one host, shared by several apps (each with its own locations), the
+// longest path comes first and the catch-all comes last: otherwise the
+// catch-all of "api" would take /v3/newCall of "turbo", because "api"
+// sorts first by name.
+func orderedHTTPRoutes(routes []Route) []map[string]any {
+	type entry struct {
+		host  string
+		path  int
+		route map[string]any
+	}
+
+	var entries []entry
+
+	hostOrder := map[string]int{}
+
+	for _, r := range routes {
+		if _, seen := hostOrder[r.Host]; !seen {
+			hostOrder[r.Host] = len(hostOrder)
+		}
+
+		paths := r.Locations
+
+		if len(paths) == 0 {
+			paths = []Location{{Path: "/"}}
+		}
+
+		for i, route := range caddyRoutesFor(r) {
+			entries = append(entries, entry{host: r.Host, path: pathRank(paths[i].Path), route: route})
+		}
+	}
+
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].host != entries[j].host {
+			return hostOrder[entries[i].host] < hostOrder[entries[j].host]
+		}
+
+		return entries[i].path > entries[j].path
+	})
+
+	out := make([]map[string]any, 0, len(entries))
+
+	for _, e := range entries {
+		out = append(out, e.route)
+	}
+
+	return out
+}
+
+// pathRank is the length of a location path; the catch-all ("" or "/")
+// ranks lowest, so it comes after every real path of its host.
+func pathRank(path string) int {
+	path = strings.TrimRight(path, "/")
+
+	if path == "" {
+		return -1
+	}
+
+	return len(path)
 }
 
 // caddyRoutesFor expands a Route into one or more Caddy routes. Without
@@ -598,7 +662,9 @@ func tlsPolicies(routes []Route) []map[string]any {
 			order = append(order, k)
 		}
 
-		grouped[k] = append(grouped[k], r.Host)
+		if !slices.Contains(grouped[k], r.Host) {
+			grouped[k] = append(grouped[k], r.Host)
+		}
 	}
 
 	out := make([]map[string]any, 0, len(order))
