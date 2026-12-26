@@ -163,6 +163,9 @@ func BuildCaddyConfig(routes []Route) map[string]any {
 	}
 
 	apps := cfg["apps"].(map[string]any)
+	server := apps["http"].(map[string]any)["servers"].(map[string]any)["voodu"].(map[string]any)
+
+	trustCloudflare(server)
 
 	// Caddy 2.10+ does not get a certificate for a host that a managed
 	// wildcard covers, and waits for the wildcard certificate. An
@@ -172,8 +175,6 @@ func BuildCaddyConfig(routes []Route) map[string]any {
 	// names; the on-demand policy still issues their subdomains at the
 	// handshake.
 	if skip := onDemandWildcards(routes); len(skip) > 0 {
-		server := apps["http"].(map[string]any)["servers"].(map[string]any)["voodu"].(map[string]any)
-
 		server["automatic_https"] = map[string]any{"skip_certificates": skip}
 	}
 
@@ -437,6 +438,7 @@ func reverseProxyHandler(r Route) map[string]any {
 	h := map[string]any{
 		"handler":   "reverse_proxy",
 		"upstreams": dials,
+		"headers":   forwardedHeaders(),
 	}
 
 	// One upstream is the route of a deployment that replaces its pod in

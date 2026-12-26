@@ -327,6 +327,20 @@ ingress "cloud" "paris-roma" {
 - The controller sends the route as `VOODU_INGRESS_TCP_LISTEN`. A
   controller that does not know `tcp {}` sends an HTTP route, as before.
 
+## The client IP
+
+Every app gets the visitor's address alone in `X-Forwarded-For`:
+
+| The request comes from | `X-Forwarded-For` |
+|---|---|
+| the visitor (Cloudflare DNS only, or no Cloudflare) | the address of the connection |
+| Cloudflare's proxy | `CF-Connecting-IP`, the visitor behind it |
+
+`CF-Connecting-IP` counts only when the connection comes from a
+[Cloudflare range](https://www.cloudflare.com/ips/), because anybody can
+write it. The list is in `internal/ingress/client_ip.go`. There is
+nothing to configure, and hosts of both kinds can share one server.
+
 ## What is not supported (yet)
 
 | Case                                           | Status |
