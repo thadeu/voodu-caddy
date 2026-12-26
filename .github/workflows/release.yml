@@ -6,15 +6,29 @@ on:
       - 'v*'
   workflow_dispatch:
 
+  # The tag workflow calls this one with the tag it just pushed: a tag pushed
+  # with the workflow token does not start other workflows on its own.
+  workflow_call:
+    inputs:
+      ref:
+        description: The tag to release
+        required: true
+        type: string
+
 permissions:
   contents: write
   packages: write
+
+env:
+  TAG: ${{ inputs.ref || github.ref_name }}
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
 
       - uses: actions/setup-go@v5
         with:
@@ -24,10 +38,10 @@ jobs:
       - name: Verify tag matches plugin.yml version
         id: version
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${TAG#v}"
           plugin_version="$(grep '^version:' plugin.yml | awk '{print $2}')"
           if [ "$tag" != "$plugin_version" ]; then
-            echo "tag $GITHUB_REF_NAME (=$tag) does not match plugin.yml version $plugin_version" >&2
+            echo "tag $TAG (=$tag) does not match plugin.yml version $plugin_version" >&2
             exit 1
           fi
 
@@ -66,8 +80,28 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --title "$GITHUB_REF_NAME" \
+          gh release create "$TAG" \
+            --title "$TAG" \
             --generate-notes \
             dist/voodu-caddy_linux_amd64 \
             dist/voodu-caddy_linux_arm64
+
+  # Main gets the new version in plugin.yml only now, because an install clones
+  # main and downloads the version that it names.
+  main:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge the released version into main
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          git merge --no-edit "refs/tags/$TAG"
+          git push origin main

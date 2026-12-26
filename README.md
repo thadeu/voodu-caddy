@@ -403,36 +403,31 @@ full `apply → list → remove` cycle.
 
 ## Releasing a new version
 
-`voodu plugins:install thadeu/voodu-caddy` clones this repo and runs
-the `install` script — which downloads the plugin binary from GitHub
-Releases matching the `version:` field in `plugin.yml`. So publishing
-a new version is three steps:
+A release starts from a commit subject on `main`:
 
-1. **Bump `plugin.yml`:**
+| Subject | Version |
+|---|---|
+| `tag(patch): fix the retry` | `v1.0.7` → `v1.0.8` |
+| `tag(minor): add DNS-01` | `v1.0.7` → `v1.1.0` |
+| `tag(major): drop Caddy 2.8` | `v1.0.7` → `v2.0.0` |
+| `tag(1.2.3): an exact version` | `v1.2.3` |
 
-   ```yaml
-   # plugin.yml
-   name: caddy
-   version: 1.1.0   # ← bump here
-   ```
+Do not edit the version in `plugin.yml`. Once CI is green:
 
-2. **Commit and tag** — the tag must be `v` + the exact `plugin.yml`
-   version, or the release workflow refuses to publish:
+1. `tag.yml` runs `script/tag`, which sets the version in a commit of
+   its own and pushes the tag of that commit.
+2. `release.yml` tests it, pushes the image
+   `ghcr.io/thadeu/voodu-caddy:<version>` and publishes the binaries.
+3. `main` gets the new `plugin.yml` last. An install clones `main` and
+   downloads the version that it names, so that version always exists.
 
-   ```sh
-   git commit -am "release v1.1.0"
-   git tag v1.1.0
-   git push && git push --tags
-   ```
+From a clean, up-to-date `main`, `make tag patch|minor|major` does the
+same. If a release fails, run its failed jobs again on GitHub: a new
+push does not retry it.
 
-3. **Wait for GitHub Actions** — `.github/workflows/release.yml` runs
-   the tests, builds the image and pushes it as
-   `ghcr.io/thadeu/voodu-caddy:<version>`, then runs `make cross` and
-   uploads `voodu-caddy_linux_amd64` and `voodu-caddy_linux_arm64` to
-   the release. Once green, existing and
-   new installs that run `voodu plugins:install` will pull the new
-   binary (the `install` hook is idempotent — it re-downloads only
-   when the on-disk binary's `--version` does not match `plugin.yml`).
+A server gets the new version with `voodu plugins:install`. The
+`install` hook downloads the binary only when its `--version` is not the
+one in `plugin.yml`.
 
 To test a fork's release without touching the canonical repo, export
 `VOODU_CADDY_RELEASE_REPO=your/fork` before calling

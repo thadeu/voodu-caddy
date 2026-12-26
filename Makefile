@@ -51,5 +51,22 @@ install-local: build
 	cp install uninstall $(PLUGINS_ROOT)/caddy/ 2>/dev/null || true
 	@echo "installed into $(PLUGINS_ROOT)/caddy"
 
+.PHONY: tag patch minor major
+
+# tag pushes the next version tag, and the release workflow does the
+# rest: make tag patch|minor|major
+BUMP := $(filter patch minor major,$(MAKECMDGOALS))
+
+tag:
+	@test -n "$(BUMP)" || { echo "usage: make tag patch|minor|major"; exit 1; }
+	@test "$$(git branch --show-current)" = "main" || { echo "tag from main only"; exit 1; }
+	@test -z "$$(git status --porcelain)" || { echo "working tree is not clean"; exit 1; }
+	@git fetch --quiet origin main
+	@test "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" || { echo "main is not in sync with origin/main"; exit 1; }
+	@script/tag $(BUMP)
+
+patch minor major:
+	@:
+
 clean:
 	rm -rf $(BIN) $(DIST)
