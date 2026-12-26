@@ -100,9 +100,14 @@ func startCaddy(t *testing.T) *realCaddy {
 // load sends the state with the ports and paths of the test. Loopback is
 // a trusted proxy, so a test can choose the visitor's address.
 func (c *realCaddy) load(state State) error {
-	c.t.Helper()
-
 	state.Settings.Proxy.TrustedProxies = []string{"127.0.0.1"}
+
+	return c.loadAsIs(state)
+}
+
+// loadAsIs keeps the trusted proxies of the state.
+func (c *realCaddy) loadAsIs(state State) error {
+	c.t.Helper()
 
 	if state.CountryDB != "" {
 		path, err := filepath.Abs("testdata/country.mmdb")
@@ -247,6 +252,86 @@ func TestRealCaddy_Logs(t *testing.T) {
 	}
 }
 
+// Each option of the traffic log, seen in the line that a request leaves.
+func TestRealCaddy_TrafficSettings(t *testing.T) {
+	c := startCaddy(t)
+	route := Route{App: "a", Host: "a.test", Upstream: upstream(t)}
+
+	for mode, want := range map[string]any{IPFull: brazil, IPShort: "200.147.3.0", IPOff: nil} {
+		if err := c.load(State{Routes: []Route{route}, Settings: Settings{Traffic: TrafficSettings{Enabled: true, IPMode: mode}}}); err != nil {
+			t.Fatal(err)
+		}
+
+		c.get("a.test", "/"+mode, brazil)
+
+		lines := c.lines("traffic.log")
+		request := lines[len(lines)-1]["request"].(map[string]any)
+
+		if request["uri"] != "/"+mode || request["client_ip"] != want {
+			t.Errorf("ip_mode %s: %v", mode, request)
+		}
+
+		if raw := fmt.Sprint(lines[len(lines)-1]); mode != IPFull && strings.Contains(raw, brazil) {
+			t.Errorf("ip_mode %s left the address: %s", mode, raw)
+		}
+	}
+
+	before := len(c.lines("traffic.log"))
+
+	if err := c.load(State{Routes: []Route{route}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := c.get("a.test", "/off", brazil).StatusCode; got != http.StatusOK {
+		t.Errorf("the site stopped with the log: %d", got)
+	}
+
+	if got := len(c.lines("traffic.log")); got != before {
+		t.Errorf("%d lines after turning off, %d before", got, before)
+	}
+}
+
+// Who may name the visitor. The test itself is the peer, so it stands for
+// Cloudflare when loopback is one of its ranges.
+func TestRealCaddy_TrustedProxies(t *testing.T) {
+	ranges := cloudflareRanges
+	cloudflareRanges = append([]string{"127.0.0.0/8"}, ranges...)
+
+	t.Cleanup(func() { cloudflareRanges = ranges })
+
+	c := startCaddy(t)
+	route := Route{App: "a", Host: "a.test", Upstream: upstream(t)}
+	yes, no := true, false
+
+	cases := []struct {
+		name  string
+		proxy ProxySettings
+		want  string
+	}{
+		{"Cloudflare is trusted unless turned off", ProxySettings{}, brazil},
+		{"Cloudflare on", ProxySettings{TrustCloudflare: &yes}, brazil},
+		{"nobody", ProxySettings{TrustCloudflare: &no}, "127.0.0.1"},
+		{"my proxy", ProxySettings{TrustCloudflare: &no, TrustedProxies: []string{"127.0.0.1"}}, china},
+		{"another proxy", ProxySettings{TrustCloudflare: &no, TrustedProxies: []string{"10.0.0.0/24"}}, "127.0.0.1"},
+	}
+
+	for _, tc := range cases {
+		settings := Settings{Traffic: TrafficSettings{Enabled: true}, Proxy: tc.proxy}
+
+		if err := c.loadAsIs(State{Routes: []Route{route}, Settings: settings}); err != nil {
+			t.Fatal(err)
+		}
+
+		c.get("a.test", "/", china, "CF-Connecting-IP", brazil)
+
+		lines := c.lines("traffic.log")
+
+		if got := lines[len(lines)-1]["request"].(map[string]any)["client_ip"]; got != tc.want {
+			t.Errorf("%s: %v, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestRealCaddy_HTTPSRedirect(t *testing.T) {
 	c := startCaddy(t)
 
@@ -269,6 +354,14 @@ func TestRealCaddy_HTTPSRedirect(t *testing.T) {
 
 	if got := c.get("a.test", "/.well-known/acme-challenge/x", brazil).StatusCode; got == http.StatusPermanentRedirect {
 		t.Error("the certificate check was redirected")
+	}
+
+	if err := c.load(State{Routes: []Route{route}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := c.get("a.test", "/x", brazil).StatusCode; got != http.StatusOK {
+		t.Errorf("turned off: %d", got)
 	}
 }
 
