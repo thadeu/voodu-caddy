@@ -3,4 +3,4 @@ dist/
 *.test
 coverage.out
 .DS_Store
-voodu-caddy
+/voodu-caddy

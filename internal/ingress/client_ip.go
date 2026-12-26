@@ -30,16 +30,36 @@ var cloudflareRanges = []string{
 	"2c0f:f248::/32",
 }
 
-// trustCloudflare makes the server read the visitor's address from
-// CF-Connecting-IP when the connection comes from Cloudflare. Anybody
-// else can write that header, so from any other address Caddy ignores it
+// trustProxies makes the server read the visitor's address from a header
+// when the connection comes from a trusted proxy: CF-Connecting-IP from
+// Cloudflare, X-Forwarded-For from a proxy of the operator. Anybody else
+// can write those headers, so from any other address Caddy ignores them
 // and the client is the connection itself.
-func trustCloudflare(server map[string]any) {
+//
+// X-Forwarded-For counts only when the operator named a proxy. Cloudflare
+// also sends it, and CF-Connecting-IP comes first there.
+func trustProxies(server map[string]any, settings ProxySettings) {
+	var ranges, headers []string
+
+	if settings.CloudflareTrusted() {
+		ranges = append(ranges, cloudflareRanges...)
+		headers = append(headers, "CF-Connecting-IP")
+	}
+
+	if len(settings.TrustedProxies) > 0 {
+		ranges = append(ranges, settings.TrustedProxies...)
+		headers = append(headers, "X-Forwarded-For")
+	}
+
+	if len(ranges) == 0 {
+		return
+	}
+
 	server["trusted_proxies"] = map[string]any{
 		"source": "static",
-		"ranges": cloudflareRanges,
+		"ranges": ranges,
 	}
-	server["client_ip_headers"] = []string{"CF-Connecting-IP"}
+	server["client_ip_headers"] = headers
 }
 
 // forwardedHeaders are the X-Forwarded-* headers that the app receives.

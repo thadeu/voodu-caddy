@@ -12,6 +12,12 @@ commands:
     help: List ingress routes currently configured in Caddy.
   - name: reload
     help: Re-sync Caddy config from /opt/voodu/caddy/state.json.
+  - name: settings
+    help: Replace the server settings with the JSON in $VOODU_CADDY_SETTINGS.
+  - name: waf
+    help: Replace the firewall rules with the JSON in $VOODU_CADDY_WAF.
+  - name: status
+    help: Show which settings and firewall rules are on.
 
 env:
   VOODU_CADDY_ADMIN_URL: "http://127.0.0.1:2019"

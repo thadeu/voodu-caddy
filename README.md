@@ -338,8 +338,95 @@ Every app gets the visitor's address alone in `X-Forwarded-For`:
 
 `CF-Connecting-IP` counts only when the connection comes from a
 [Cloudflare range](https://www.cloudflare.com/ips/), because anybody can
-write it. The list is in `internal/ingress/client_ip.go`. There is
-nothing to configure, and hosts of both kinds can share one server.
+write it. The list is in `internal/ingress/client_ip.go`, and hosts of
+both kinds can share one server.
+
+`proxy.trust_cloudflare: false` turns this off. `proxy.trusted_proxies`
+takes the addresses of another proxy of yours, and then
+`X-Forwarded-For` from it counts too.
+
+## Server settings
+
+The controller sends them with `settings`. A server that never got any
+runs as before.
+
+```json
+{
+  "version": 3,
+  "traffic": { "enabled": true, "ip_mode": "full" },
+  "proxy": { "trust_cloudflare": true, "trusted_proxies": [] },
+  "https_redirect": false
+}
+```
+
+| Setting | Effect |
+|---|---|
+| `traffic.enabled` | writes `logs/traffic.log` |
+| `traffic.ip_mode` | `full`, `short` (without the last part, /24 and /48) or `off` |
+| `https_redirect` | 308 from `http://` to `https://`, for hosts with TLS |
+
+### The logs
+
+| File | Has the visitor's IP | Rolls | Kept |
+|---|---|---|---|
+| `access.log` | no | at 100 MB | 5 files, 7 days |
+| `traffic.log` | yes | every 15 minutes | 4 files, about one hour |
+
+`traffic.log` is a buffer between Caddy and the controller, with mode
+0600. Each line has `ts`, `status`, `size`, `duration`, `ua` and
+`request.{client_ip,method,host,uri}`. No log has the query string,
+headers or cookies. Turning the log off deletes its files.
+
+## The firewall (WAF)
+
+`waf` replaces every rule at once:
+
+```json
+{
+  "version": 12,
+  "mode": "block",
+  "protected_hosts": ["console.example.com"],
+  "rules": [
+    {
+      "id": "admin",
+      "action": "block",
+      "hosts": [],
+      "when": [
+        { "field": "path", "op": "starts_with", "values": ["/admin"] },
+        { "field": "country", "op": "is_not", "values": ["BR"] }
+      ]
+    }
+  ]
+}
+```
+
+| Field | Operators |
+|---|---|
+| `ip` (ranges too), `country`, `method` | `is`, `is_not` |
+| `path` | `is`, `is_not`, `starts_with`, `contains` |
+| `browser` (the User-Agent) | `contains`, `not_contains` |
+| `proxy` (only `cloudflare`) | `is`, `is_not` |
+
+- Every condition must be true. Any value of a condition is enough.
+- From top to bottom, the first `allow` or `block` decides. `record` only
+  marks the request. `slow_down` runs last and answers 429 above
+  `limit: { "requests": 100, "window_seconds": 60 }`, counted per address.
+- `mode`: `off`, `record` (nothing is blocked) or `block`.
+- `/.well-known/acme-challenge/` and `protected_hosts` never go through
+  the rules.
+- The rule that decided is in `traffic.log` as `waf: "block:admin"`.
+- Country rules need `country-<YYYY-MM>.mmdb` in `$VOODU_GEO_DIR`
+  (default `/opt/voodu/traffic/geo`). Without it they stay out, and
+  `status` says so.
+
+**A bad rule never stops a deploy.** Caddy refuses a config as a whole, so
+`waf` keeps the rules in use when it refuses the new ones. If the rules in
+use stop working, for example with an image that lacks the modules, the
+next reload leaves the firewall out, publishes the routes, and `status`
+says why.
+
+The rules read the path, the method, the address and the User-Agent. They
+do not read the body, so they do not stop SQL injection or XSS.
 
 ## What is not supported (yet)
 
@@ -367,6 +454,9 @@ required pushes operators toward the pattern that actually works.
 | `remove` | `VOODU_APP`                                               | delete route + reload Caddy |
 | `list`   | —                                                         | JSON list of routes on disk |
 | `reload` | —                                                         | rebuild Caddy config from on-disk state |
+| `settings` | `VOODU_CADDY_SETTINGS` (JSON)                           | replace the server settings + reload Caddy |
+| `waf`    | `VOODU_CADDY_WAF` (JSON)                                  | replace the firewall rules + reload Caddy |
+| `status` | —                                                         | settings and firewall in use, rules left out and why |
 
 Every command emits a JSON envelope on stdout:
 
@@ -380,11 +470,14 @@ Every command emits a JSON envelope on stdout:
 /opt/voodu/caddy/
 ├── bin/          # plugin binary + command wrappers
 ├── routes/       # one <app>.json per ingress
+├── settings.json # server settings (absent until `settings` runs)
+├── waf.json      # firewall rules (absent until `waf` runs)
+├── logs/         # access.log, and traffic.log when it is on
 ├── data/         # bind-mounted to /data in container (ACME certs, autosave)
 └── config/       # bind-mounted to /config (empty.json bootstrap)
 ```
 
-`reload` rebuilds the full Caddy config from `routes/` and replaces
+`reload` rebuilds the full Caddy config from these files and replaces
 the running config atomically. On container restart, `caddy run
 --resume` re-plays the last accepted config from the bind-mounted
 data dir — so ingress comes back up without the plugin doing anything.
@@ -400,6 +493,14 @@ make cross            # dist/voodu-caddy_linux_{amd64,arm64}
 The end-to-end test (`cmd/voodu-caddy/main_test.go`) builds the
 binary, spins up a mock Admin API with `httptest`, and walks the
 full `apply → list → remove` cycle.
+
+`internal/ingress/caddy_test.go` runs the generated config in a real
+Caddy. It needs a binary with the modules of the `Dockerfile`, and is
+skipped without one:
+
+```sh
+VOODU_TEST_CADDY=/path/to/caddy go test ./internal/ingress
+```
 
 ## Releasing a new version
 

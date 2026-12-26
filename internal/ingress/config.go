@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // AccessLogPath is the file (INSIDE the Caddy container) the access log
@@ -18,8 +19,27 @@ import (
 // move in lockstep.
 const AccessLogPath = "/var/log/caddy/access.log"
 
-// BuildCaddyConfig turns a list of Routes into the blob accepted by
-// Caddy's POST /load. Shape:
+// State is everything on disk that shapes the Caddy config.
+type State struct {
+	Routes   []Route
+	Settings Settings
+	WAF      WAF
+
+	// CountryDB is the path of the country database inside the container.
+	// Empty leaves the country rules out.
+	CountryDB string
+
+	// Now decides which rules expired. Zero means the current time.
+	Now time.Time
+}
+
+// BuildCaddyConfig is Build for a server that has routes and nothing else.
+func BuildCaddyConfig(routes []Route) map[string]any {
+	return Build(State{Routes: routes})
+}
+
+// Build turns the state into the blob accepted by Caddy's POST /load.
+// Shape:
 //
 //	{
 //	  "admin":   { ... },
@@ -57,7 +77,9 @@ const AccessLogPath = "/var/log/caddy/access.log"
 // access logs would silently break that pipeline; if an operator really
 // needs to opt out, the right move is a future plugin env flag
 // (VOODU_CADDY_DISABLE_ACCESS_LOG=true) wired through BuildCaddyConfig.
-func BuildCaddyConfig(routes []Route) map[string]any {
+func Build(state State) map[string]any {
+	routes := state.Routes
+
 	var tcpRoutes, webRoutes []Route
 
 	for _, r := range routes {
@@ -71,6 +93,10 @@ func BuildCaddyConfig(routes []Route) map[string]any {
 	}
 
 	httpRoutes := orderedHTTPRoutes(webRoutes)
+
+	if state.Settings.HTTPSRedirect {
+		httpRoutes = append(httpsRedirectRoutes(webRoutes), httpRoutes...)
+	}
 
 	cfg := map[string]any{
 		// Admin API must be re-declared on every /load because Caddy
@@ -170,7 +196,12 @@ func BuildCaddyConfig(routes []Route) map[string]any {
 	apps := cfg["apps"].(map[string]any)
 	server := apps["http"].(map[string]any)["servers"].(map[string]any)["voodu"].(map[string]any)
 
-	trustCloudflare(server)
+	addWAF(server, state)
+	trustProxies(server, state.Settings.Proxy)
+
+	if state.Settings.Traffic.Enabled {
+		addTrafficLog(cfg, server, state.Settings.Traffic)
+	}
 
 	// Caddy 2.10+ does not get a certificate for a host that a managed
 	// wildcard covers, and waits for the wildcard certificate. An
@@ -192,6 +223,32 @@ func BuildCaddyConfig(routes []Route) map[string]any {
 	}
 
 	return cfg
+}
+
+// addWAF puts the firewall before every route of the server.
+func addWAF(server map[string]any, state State) {
+	if state.WAF.Mode != WAFRecord && state.WAF.Mode != WAFBlock {
+		return
+	}
+
+	now := state.Now
+
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	rules, _ := state.WAF.Active(state.CountryDB, now)
+
+	if len(rules) == 0 {
+		return
+	}
+
+	routes := server["routes"].([]map[string]any)
+
+	errors := server["errors"].(map[string]any)
+	errors["routes"] = append(errors["routes"].([]map[string]any), refusalRoutes()...)
+
+	server["routes"] = append([]map[string]any{wafRoute(state.WAF, rules, state.CountryDB)}, routes...)
 }
 
 // withoutQuery is the log filter that cuts the query string from the URI.

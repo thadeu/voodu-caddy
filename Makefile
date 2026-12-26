@@ -45,7 +45,7 @@ install-local: build
 	fi
 	@mkdir -p $(PLUGINS_ROOT)/caddy/bin
 	cp $(BIN) $(PLUGINS_ROOT)/caddy/bin/voodu-caddy
-	cp bin/apply bin/remove bin/list bin/reload $(PLUGINS_ROOT)/caddy/bin/
+	cp bin/apply bin/remove bin/list bin/reload bin/settings bin/waf bin/status $(PLUGINS_ROOT)/caddy/bin/
 	chmod +x $(PLUGINS_ROOT)/caddy/bin/*
 	cp plugin.yml $(PLUGINS_ROOT)/caddy/
 	cp install uninstall $(PLUGINS_ROOT)/caddy/ 2>/dev/null || true

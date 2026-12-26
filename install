@@ -47,6 +47,9 @@ CONFIG_DIR="$STATE_DIR/config"
 # ingress sampler can tail it. See AccessLogPath in internal/ingress/config.go
 # for the in-container side of this contract.
 LOGS_DIR="$STATE_DIR/logs"
+# The controller downloads the country database here, one file a month.
+# The country rules of the WAF read it. See CountryDB in internal/ingress/waf.go.
+GEO_DIR="${VOODU_GEO_DIR:-/opt/voodu/traffic/geo}"
 CONTAINER_NAME="${VOODU_CADDY_CONTAINER:-voodu-caddy}"
 
 # Cgroup caps. Without them the container inherits the host's entire
@@ -193,7 +196,7 @@ container_dns_args() {
 }
 
 seed_state() {
-  mkdir -p "$DATA_DIR" "$CONFIG_DIR" "$STATE_DIR/routes" "$LOGS_DIR"
+  mkdir -p "$DATA_DIR" "$CONFIG_DIR" "$STATE_DIR/routes" "$LOGS_DIR" "$GEO_DIR"
 
   # Bootstrap config consumed on first container start. `--resume` then
   # replays whatever the plugin has POSTed to /load, so this file is
@@ -304,6 +307,7 @@ run_container() {
     -v "$DATA_DIR:/data"
     -v "$CONFIG_DIR:/config"
     -v "$LOGS_DIR:/var/log/caddy"
+    -v "$GEO_DIR:/var/lib/voodu/geo:ro"
   )
 
   local tcp_args

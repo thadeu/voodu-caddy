@@ -3,9 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,26 +20,7 @@ func TestPluginEndToEnd(t *testing.T) {
 		t.Skip("plugin targets linux/darwin")
 	}
 
-	var (
-		loads []map[string]any
-	)
-
-	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == "/load" {
-			raw, _ := io.ReadAll(r.Body)
-
-			var cfg map[string]any
-			_ = json.Unmarshal(raw, &cfg)
-			loads = append(loads, cfg)
-
-			w.WriteHeader(http.StatusOK)
-
-			return
-		}
-
-		http.NotFound(w, r)
-	}))
-	defer admin.Close()
+	admin := newAdminMock(t)
 
 	stateDir := t.TempDir()
 
@@ -108,6 +86,8 @@ func TestPluginEndToEnd(t *testing.T) {
 	}
 
 	// A single /load happened carrying the api.example.com route.
+	loads := admin.loads()
+
 	if len(loads) != 1 {
 		t.Fatalf("expected 1 /load, got %d", len(loads))
 	}
@@ -136,8 +116,8 @@ func TestPluginEndToEnd(t *testing.T) {
 	}
 
 	// Two /load calls total — apply and remove.
-	if len(loads) != 2 {
-		t.Errorf("expected 2 /load total, got %d", len(loads))
+	if got := len(admin.loads()); got != 2 {
+		t.Errorf("expected 2 /load total, got %d", got)
 	}
 
 	// Remove is idempotent — running it again shouldn't error.
@@ -152,24 +132,7 @@ func TestPluginApply_LocationsJSON(t *testing.T) {
 		t.Skip("plugin targets linux/darwin")
 	}
 
-	var loads []map[string]any
-
-	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == "/load" {
-			raw, _ := io.ReadAll(r.Body)
-
-			var cfg map[string]any
-			_ = json.Unmarshal(raw, &cfg)
-			loads = append(loads, cfg)
-
-			w.WriteHeader(http.StatusOK)
-
-			return
-		}
-
-		http.NotFound(w, r)
-	}))
-	defer admin.Close()
+	admin := newAdminMock(t)
 
 	stateDir := t.TempDir()
 	bin := buildPluginBinary(t)
@@ -201,6 +164,8 @@ func TestPluginApply_LocationsJSON(t *testing.T) {
 	if resp["status"] != "ok" {
 		t.Fatalf("apply status: %+v", resp)
 	}
+
+	loads := admin.loads()
 
 	if len(loads) != 1 {
 		t.Fatalf("expected 1 /load, got %d", len(loads))

@@ -8,6 +8,9 @@
 //	remove  — delete the ingress named $VOODU_APP
 //	list    — print all routes currently configured
 //	reload  — re-sync the running Caddy config from disk state
+//	settings — replace the server settings ($VOODU_CADDY_SETTINGS)
+//	waf     — replace the firewall rules ($VOODU_CADDY_WAF)
+//	status  — what the last reload applied
 //
 // Contract details live in plugin.yml and in
 // go.voodu.clowk.in/pkg/plugin (the Envelope type, env var names).
@@ -63,7 +66,7 @@ const (
 
 func main() {
 	if len(os.Args) < 2 {
-		emit(envelope{Status: "error", Error: "usage: voodu-caddy <apply|remove|list|reload|version>"})
+		emit(envelope{Status: "error", Error: "usage: voodu-caddy <apply|remove|list|reload|settings|waf|status|version>"})
 		os.Exit(2)
 	}
 
@@ -78,7 +81,13 @@ func main() {
 	store := ingress.NewStore(env.stateDir)
 	client := caddyapi.New(env.adminURL)
 
-	var err error
+	unlock, err := lock(env.stateDir)
+	if err != nil {
+		emit(envelope{Status: "error", Error: err.Error()})
+		os.Exit(1)
+	}
+
+	defer unlock()
 
 	switch sub {
 	case "apply":
@@ -89,6 +98,12 @@ func main() {
 		err = cmdList(store)
 	case "reload":
 		err = cmdReload(store, client)
+	case "settings":
+		err = cmdSettings(store, client)
+	case "waf":
+		err = cmdWAF(store, client)
+	case "status":
+		err = cmdStatus(store)
 	default:
 		emit(envelope{Status: "error", Error: fmt.Sprintf("unknown subcommand %q", sub)})
 		os.Exit(2)
@@ -360,20 +375,6 @@ func cmdReload(store *ingress.Store, client *caddyapi.Client) error {
 	emit(envelope{Status: "ok", Data: map[string]any{"reloaded": true}})
 
 	return nil
-}
-
-// reload rebuilds the full Caddy config from on-disk routes and POSTs
-// /load. It's the single convergence primitive — every subcommand that
-// changes state calls this.
-func reload(store *ingress.Store, client *caddyapi.Client) error {
-	routes, err := store.List()
-	if err != nil {
-		return err
-	}
-
-	cfg := ingress.BuildCaddyConfig(routes)
-
-	return client.Load(cfg)
 }
 
 func emit(env envelope) {
