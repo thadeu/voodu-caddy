@@ -3,9 +3,9 @@
 // The Admin API is documented at https://caddyserver.com/docs/api. We
 // only use a handful of endpoints:
 //
-//   POST /load           — replace entire config atomically
-//   GET  /config/        — read current config
-//   GET  /reverse_proxy/upstreams — sanity check during `list`
+//	POST /load           — replace entire config atomically
+//	GET  /config/        — read current config
+//	GET  /reverse_proxy/upstreams — sanity check during `list`
 //
 // The client is intentionally thin: it does not model the Caddy JSON
 // schema. The plugin constructs config blobs as map[string]any and lets
@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"syscall"
@@ -83,12 +84,19 @@ func (c *Client) Load(cfg any) error {
 	for attempt := 1; ; attempt++ {
 		err = c.load(body)
 
-		if !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, io.EOF) || attempt == loadAttempts {
+		if !dropped(err) || attempt == loadAttempts {
 			return err
 		}
 
 		time.Sleep(loadPause)
 	}
+}
+
+// dropped reports whether the connection was cut in the middle. It has a
+// different name depending on how far the request had gone.
+func dropped(err error) bool {
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed)
 }
 
 const (

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 )
 
@@ -123,6 +124,43 @@ func TestLoad_TriesAgainAfterAReset(t *testing.T) {
 
 	if calls.Load() != 3 {
 		t.Errorf("%d calls", calls.Load())
+	}
+}
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The same restart shows as a different error, depending on how far the
+// request had gone. Any other error is final.
+func TestLoad_TriesAgainWhateverTheDropLooksLike(t *testing.T) {
+	cases := map[error]int{
+		syscall.ECONNRESET:   2,
+		syscall.EPIPE:        2,
+		io.EOF:               2,
+		net.ErrClosed:        2,
+		syscall.ECONNREFUSED: 1,
+	}
+
+	for drop, want := range cases {
+		t.Run(drop.Error(), func(t *testing.T) {
+			calls := 0
+			client := New("")
+
+			client.HTTP.Transport = transport(func(*http.Request) (*http.Response, error) {
+				if calls++; calls == 1 {
+					return nil, &net.OpError{Op: "readfrom", Err: drop}
+				}
+
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			})
+
+			err := client.Load(map[string]any{})
+
+			if calls != want || (err == nil) != (want == 2) {
+				t.Errorf("%d calls, %v", calls, err)
+			}
+		})
 	}
 }
 
