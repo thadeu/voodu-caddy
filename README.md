@@ -416,6 +416,7 @@ headers or cookies. Turning the log off deletes its files.
 - `/.well-known/acme-challenge/` and `protected_hosts` never go through
   the rules.
 - The rule that decided is in `traffic.log` as `waf: "block:admin"`.
+- Every `record` rule that matched is there too, as `waf_seen: ",id,id"`.
 - Country rules need `country-<YYYY-MM>.mmdb` in `$VOODU_GEO_DIR`
   (default `/opt/voodu/traffic/geo`). Without it they stay out, and
   `status` says so.

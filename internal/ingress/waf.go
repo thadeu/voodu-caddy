@@ -234,6 +234,10 @@ func (r Rule) uses(field string) bool {
 func wafRoute(waf WAF, rules []Rule, geoDB string) map[string]any {
 	var decide, limits []map[string]any
 
+	if slices.ContainsFunc(rules, func(r Rule) bool { return r.Action == ActionRecord }) {
+		decide = append(decide, map[string]any{"handle": []map[string]any{logAppend(logKeySeen, phSeen)}})
+	}
+
 	for _, rule := range rules {
 		if rule.Action == ActionSlow {
 			if waf.Mode == WAFBlock {
@@ -270,7 +274,9 @@ func decisionRoute(mode string, rule Rule, geoDB string) map[string]any {
 
 	switch {
 	case rule.Action == ActionRecord:
-		route["handle"] = []map[string]any{logAppend(logKeySeen, rule.ID)}
+		// Each rule adds itself: two rules on trial that match the same
+		// request must both count it, or one of them looks harmless.
+		route["handle"] = []map[string]any{{"handler": "vars", varSeen: phSeen + "," + rule.ID}}
 
 		return route
 	case rule.Action == ActionAllow:
@@ -296,6 +302,10 @@ func decisionRoute(mode string, rule Rule, geoDB string) map[string]any {
 const (
 	varAllowed = "voodu_waf_allowed"
 	varLimit   = "voodu_waf_limit"
+
+	// varSeen is the list of the record rules that matched, ",id,id".
+	varSeen = "voodu_waf_seen"
+	phSeen  = "{http.vars." + varSeen + "}"
 
 	// phVisitor is who a limit counts: an IPv4 address or an IPv6 /64.
 	phVisitor = "{voodu_waf_visitor}"

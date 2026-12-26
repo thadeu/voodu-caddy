@@ -286,6 +286,7 @@ func TestRealCaddy_WAF(t *testing.T) {
 			Rules: []Rule{
 				{ID: "office", Action: ActionAllow, When: []Condition{is("ip", "is", "203.0.113.0/24")}},
 				{ID: "seen", Action: ActionRecord, When: []Condition{is("country", "is", "CN", "RU")}},
+				{ID: "asia", Action: ActionRecord, When: []Condition{is("country", "is", "CN", "JP")}},
 				{ID: "env", Action: ActionBlock, When: []Condition{is("path", "is", "/.env", "/wp-login.php")}},
 				{ID: "tool", Action: ActionBlock, When: []Condition{is("browser", "contains", "sqlmap", "nikto")}},
 				{ID: "admin", Action: ActionBlock, When: []Condition{
@@ -342,8 +343,10 @@ func TestRealCaddy_WAF(t *testing.T) {
 			t.Errorf("%s: logged %q, want %q", tc.name, rule, tc.rule)
 		}
 
-		if _, seen := last["waf_seen"]; seen != (tc.ip == china) {
-			t.Errorf("%s: waf_seen is %v", tc.name, last["waf_seen"])
+		seen, _ := last["waf_seen"].(string)
+
+		if want := map[bool]string{true: ",seen,asia"}[tc.ip == china]; seen != want {
+			t.Errorf("%s: waf_seen is %q, want %q", tc.name, seen, want)
 		}
 	}
 

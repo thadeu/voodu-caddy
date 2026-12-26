@@ -82,7 +82,7 @@ const (
 	// logKeyRule holds the WAF rule that decided, as "<result>:<rule id>".
 	logKeyRule = "waf"
 
-	// logKeySeen holds the last rule that only records.
+	// logKeySeen holds every rule that only records and matched: ",id,id".
 	logKeySeen = "waf_seen"
 )
 
