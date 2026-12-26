@@ -16,10 +16,12 @@ package caddyapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -46,20 +48,61 @@ func New(baseURL string) *Client {
 	}
 }
 
+// StatusError is an answer of the Admin API with an error status.
+type StatusError struct {
+	Method, Path string
+	Code         int
+	Body         string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("caddy: %s %s: %d %s", e.Method, e.Path, e.Code, e.Body)
+}
+
+// Refused reports whether Caddy answered and did not take the config, as
+// opposed to not answering at all.
+func Refused(err error) bool {
+	var status *StatusError
+
+	return errors.As(err, &status)
+}
+
 // Load atomically replaces the running config. This is the simplest
 // reconciliation primitive Caddy offers: build the desired state,
 // POST /load, done. No merge, no patch, no stale references.
+//
+// Each load also restarts the Admin API, and a request that arrives in
+// that moment is reset. The same config twice is harmless, so Load tries
+// again.
 func (c *Client) Load(cfg any) error {
 	body, err := json.Marshal(cfg)
 	if err != nil {
 		return fmt.Errorf("caddy: marshal config: %w", err)
 	}
 
+	for attempt := 1; ; attempt++ {
+		err = c.load(body)
+
+		if !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, io.EOF) || attempt == loadAttempts {
+			return err
+		}
+
+		time.Sleep(loadPause)
+	}
+}
+
+const (
+	loadAttempts = 4
+	loadPause    = 250 * time.Millisecond
+)
+
+func (c *Client) load(body []byte) error {
 	req, err := http.NewRequest(http.MethodPost, c.BaseURL+"/load", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 
+	req.Close = true
 	req.Header.Set("Content-Type", "application/json")
 
 	return c.do(req, nil)
@@ -94,7 +137,12 @@ func (c *Client) do(req *http.Request, dst any) error {
 	raw, _ := io.ReadAll(resp.Body)
 
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("caddy: %s %s: %d %s", req.Method, req.URL.Path, resp.StatusCode, strings.TrimSpace(string(raw)))
+		return &StatusError{
+			Method: req.Method,
+			Path:   req.URL.Path,
+			Code:   resp.StatusCode,
+			Body:   strings.TrimSpace(string(raw)),
+		}
 	}
 
 	if dst == nil || len(bytes.TrimSpace(raw)) == 0 {

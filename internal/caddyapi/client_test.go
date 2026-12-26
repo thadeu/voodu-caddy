@@ -3,9 +3,11 @@ package caddyapi
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -99,5 +101,41 @@ func TestNew_DefaultURLWhenEmpty(t *testing.T) {
 
 	if got := New("http://host:2020/").BaseURL; got != "http://host:2020" {
 		t.Errorf("trailing slash not stripped: %q", got)
+	}
+}
+
+// Caddy resets a request that arrives while its Admin API restarts.
+func TestLoad_TriesAgainAfterAReset(t *testing.T) {
+	var calls atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) < 3 {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			_ = conn.(*net.TCPConn).SetLinger(0)
+			_ = conn.Close()
+		}
+	}))
+	defer srv.Close()
+
+	if err := New(srv.URL).Load(map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if calls.Load() != 3 {
+		t.Errorf("%d calls", calls.Load())
+	}
+}
+
+func TestRefused(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+
+	if !Refused(New(srv.URL).Load(nil)) {
+		t.Error("an answer with an error is a refusal")
+	}
+
+	srv.Close()
+
+	if Refused(New(srv.URL).Load(nil)) {
+		t.Error("no answer is not a refusal")
 	}
 }
