@@ -252,6 +252,10 @@ func wafRoute(waf WAF, rules []Rule, geoDB string) map[string]any {
 		exempt = append(exempt, map[string]any{"host": waf.ProtectedHosts})
 	}
 
+	if len(limits) > 0 {
+		decide = append(decide, map[string]any{"handle": []map[string]any{visitorHandler()}})
+	}
+
 	return map[string]any{
 		"match": []map[string]any{{"not": exempt}},
 		"handle": []map[string]any{{
@@ -292,7 +296,44 @@ func decisionRoute(mode string, rule Rule, geoDB string) map[string]any {
 const (
 	varAllowed = "voodu_waf_allowed"
 	varLimit   = "voodu_waf_limit"
+
+	// phVisitor is who a limit counts: an IPv4 address or an IPv6 /64.
+	phVisitor = "{voodu_waf_visitor}"
 )
+
+// visitorHandler fills phVisitor. One home or one server gets a whole /64
+// of IPv6, so a limit per address would be no limit at all. Caddy has no
+// placeholder for a masked client address, and the text of the address is
+// enough: the first four groups, where "::" stands for the zeros.
+func visitorHandler() map[string]any {
+	const group = "[0-9a-f]+"
+
+	var mappings []map[string]any
+
+	add := func(pattern, output string) {
+		mappings = append(mappings, map[string]any{
+			"input_regexp": pattern,
+			"outputs":      []string{output},
+		})
+	}
+
+	// An address may also spell its zeros out: 2a01:4f8:0:0:1::1.
+	add("^("+group+":"+group+"):0:0:", "${1}::/64")
+	add("^("+group+":"+group+":"+group+"):0:", "${1}::/64")
+	add("^("+group+":"+group+":"+group+":"+group+"):", "${1}::/64")
+
+	for groups := 3; groups > 0; groups-- {
+		add("^("+strings.Repeat(group+":", groups-1)+group+")::", "${1}::/64")
+	}
+
+	return map[string]any{
+		"handler":      "map",
+		"source":       "{http.vars.client_ip}",
+		"destinations": []string{phVisitor},
+		"mappings":     mappings,
+		"defaults":     []string{"{http.vars.client_ip}"},
+	}
+}
 
 // limitRoute answers 429 above the limit. The rule goes in a variable,
 // and only the 429 error route logs it: a request under the limit is not
@@ -311,7 +352,7 @@ func limitRoute(rule Rule, geoDB string) map[string]any {
 				"handler": "rate_limit",
 				"rate_limits": map[string]any{
 					"waf_" + rule.ID: map[string]any{
-						"key":        "{http.vars.client_ip}",
+						"key":        phVisitor,
 						"window":     fmt.Sprintf("%ds", rule.Limit.WindowSeconds),
 						"max_events": rule.Limit.Requests,
 					},

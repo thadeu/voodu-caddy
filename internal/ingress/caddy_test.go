@@ -377,6 +377,30 @@ func TestRealCaddy_WAF(t *testing.T) {
 		}
 	}
 
+	limited := func(ip string) bool { return c.get("a.test", "/api/x", ip).StatusCode == 429 }
+
+	networks := map[string][]string{
+		"full":        {"2804:14c:0:1:a::1", "2804:14c:0:1:b::1", "2804:14c:0:1:c::1", "2804:14c:0:1::9"},
+		"zeros":       {"2a01:4f8::1:2:3:4", "2a01:4f8::5:6:7:8", "2a01:4f8:0:0:1::1", "2a01:4f8::2"},
+		"fourth zero": {"2a01:4f9:7::1", "2a01:4f9:7::2:1", "2a01:4f9:7::3", "2a01:4f9:7::a:b:c:d"},
+	}
+
+	for name, ips := range networks {
+		var got []bool
+
+		for _, ip := range ips {
+			got = append(got, limited(ip))
+		}
+
+		if fmt.Sprint(got) != "[false false false true]" {
+			t.Errorf("IPv6 /64, %s: %v", name, got)
+		}
+	}
+
+	if limited("2804:14c:0:2::1") || limited("8.8.8.8") {
+		t.Error("another network shares the limit")
+	}
+
 	state.WAF.Mode = WAFRecord
 
 	if err := c.load(state); err != nil {

@@ -410,7 +410,8 @@ headers or cookies. Turning the log off deletes its files.
 - Every condition must be true. Any value of a condition is enough.
 - From top to bottom, the first `allow` or `block` decides. `record` only
   marks the request. `slow_down` runs last and answers 429 above
-  `limit: { "requests": 100, "window_seconds": 60 }`, counted per address.
+  `limit: { "requests": 100, "window_seconds": 60 }`, counted per
+  IPv4 address or IPv6 /64.
 - `mode`: `off`, `record` (nothing is blocked) or `block`.
 - `/.well-known/acme-challenge/` and `protected_hosts` never go through
   the rules.
