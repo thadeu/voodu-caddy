@@ -459,6 +459,9 @@ required pushes operators toward the pattern that actually works.
 | `waf`    | `VOODU_CADDY_WAF` (JSON)                                  | replace the firewall rules + reload Caddy |
 | `status` | —                                                         | settings and firewall in use, rules left out and why |
 
+A JSON longer than 128 KB does not fit in a variable: put it in a file and
+set `VOODU_CADDY_WAF_FILE` or `VOODU_CADDY_SETTINGS_FILE`.
+
 Every command emits a JSON envelope on stdout:
 
 ```json

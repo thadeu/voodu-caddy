@@ -198,16 +198,27 @@ func removeTrafficLogs(store *ingress.Store, stillOn bool) error {
 	return nil
 }
 
-// decodeEnv reads JSON from an environment variable. An unknown field is
-// an error: it is an option that this version would silently ignore.
+// decodeEnv reads JSON from an environment variable, or from the file that
+// <name>_FILE names: Linux takes at most 128 KB in one variable, and a long
+// list of addresses has more. An unknown field is an error: it is an option
+// that this version would silently ignore.
 func decodeEnv(name string, out any) error {
-	raw := os.Getenv(name)
+	raw := []byte(os.Getenv(name))
 
-	if raw == "" {
+	if path := os.Getenv(name + "_FILE"); path != "" {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("%s_FILE: %w", name, err)
+		}
+
+		raw = content
+	}
+
+	if len(raw) == 0 {
 		return fmt.Errorf("%s not set", name)
 	}
 
-	decoder := json.NewDecoder(bytes.NewReader([]byte(raw)))
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 
 	if err := decoder.Decode(out); err != nil {

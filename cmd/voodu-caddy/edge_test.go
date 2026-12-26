@@ -282,3 +282,20 @@ func TestApply_Concurrent(t *testing.T) {
 		}
 	}
 }
+
+func TestWAF_FromAFile(t *testing.T) {
+	p := newEdgePlugin(t)
+	path := filepath.Join(t.TempDir(), "waf.json")
+
+	if err := os.WriteFile(path, []byte(blockEnv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if answer := p.run("waf", map[string]string{envWAF + "_FILE": path}); answer.Status != "ok" {
+		t.Errorf("%+v", answer)
+	}
+
+	if answer := p.run("waf", map[string]string{envWAF + "_FILE": path + ".absent"}); answer.Status != "error" {
+		t.Errorf("%+v", answer)
+	}
+}
