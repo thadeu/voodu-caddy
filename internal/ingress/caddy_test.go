@@ -129,7 +129,13 @@ func (c *realCaddy) load(state State) error {
 func (c *realCaddy) get(host, path, ip string, headers ...string) *http.Response {
 	c.t.Helper()
 
-	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+c.port+path, nil)
+	return c.request(http.MethodGet, host, path, ip, headers...)
+}
+
+func (c *realCaddy) request(method, host, path, ip string, headers ...string) *http.Response {
+	c.t.Helper()
+
+	req, err := http.NewRequest(method, "http://127.0.0.1:"+c.port+path, nil)
 	if err != nil {
 		c.t.Fatal(err)
 	}

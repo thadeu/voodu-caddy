@@ -1,0 +1,62 @@
+{
+  "about": "Shared by voodu-webui (test/services/waf_condition_test.rb) and voodu-caddy (internal/ingress/testdata). The test on the last 24 hours and the server must give the same answer: change the file in both.",
+  "matches": [
+    {"name": "exact path", "when": {"field": "path", "op": "is", "values": ["/admin"]}, "request": {"path": "/admin"}, "match": true},
+    {"name": "exact path, longer", "when": {"field": "path", "op": "is", "values": ["/admin"]}, "request": {"path": "/admin/users"}, "match": false},
+    {"name": "exact path, slash at the end", "when": {"field": "path", "op": "is", "values": ["/admin"]}, "request": {"path": "/admin/"}, "match": false},
+    {"name": "any value is enough", "when": {"field": "path", "op": "is", "values": ["/a", "/b"]}, "request": {"path": "/b"}, "match": true},
+    {"name": "upper case", "when": {"field": "path", "op": "is", "values": ["/Admin"]}, "request": {"path": "/ADMIN"}, "match": true},
+    {"name": "escaped letter", "when": {"field": "path", "op": "is", "values": ["/.env"]}, "request": {"path": "/%2eenv"}, "match": true},
+    {"name": "double slash", "when": {"field": "path", "op": "is", "values": ["/.env"]}, "request": {"path": "//.env"}, "match": true},
+    {"name": "dot segment", "when": {"field": "path", "op": "is", "values": ["/.env"]}, "request": {"path": "/./.env"}, "match": true},
+    {"name": "escaped parent", "when": {"field": "path", "op": "is", "values": ["/.env"]}, "request": {"path": "/x/%2e%2e/.env"}, "match": true},
+    {"name": "path parameter", "when": {"field": "path", "op": "is", "values": ["/.env"]}, "request": {"path": "/.env;x"}, "match": false},
+    {"name": "path is not", "when": {"field": "path", "op": "is_not", "values": ["/up"]}, "request": {"path": "/"}, "match": true},
+    {"name": "path is not, and it is", "when": {"field": "path", "op": "is_not", "values": ["/up", "/health"]}, "request": {"path": "/health"}, "match": false},
+    {"name": "starts with", "when": {"field": "path", "op": "starts_with", "values": ["/admin"]}, "request": {"path": "/administrator"}, "match": true},
+    {"name": "starts with, elsewhere", "when": {"field": "path", "op": "starts_with", "values": ["/admin"]}, "request": {"path": "/x/admin"}, "match": false},
+    {"name": "starts with, slash in the value", "when": {"field": "path", "op": "starts_with", "values": ["/admin/"]}, "request": {"path": "/admin"}, "match": false},
+    {"name": "contains", "when": {"field": "path", "op": "contains", "values": ["/.git/"]}, "request": {"path": "/site/.git/config"}, "match": true},
+    {"name": "contains, not there", "when": {"field": "path", "op": "contains", "values": ["/.git/"]}, "request": {"path": "/github/config"}, "match": false},
+    {"name": "contains, without a slash", "when": {"field": "path", "op": "contains", "values": ["backup"]}, "request": {"path": "/old-Backup.zip"}, "match": true},
+    {"name": "accent", "when": {"field": "path", "op": "starts_with", "values": ["/promoção"]}, "request": {"path": "/promo%C3%A7%C3%A3o/1"}, "match": true},
+
+    {"name": "address", "when": {"field": "ip", "op": "is", "values": ["185.220.101.1"]}, "request": {"ip": "185.220.101.1"}, "match": true},
+    {"name": "range", "when": {"field": "ip", "op": "is", "values": ["10.0.0.0/8", "185.220.101.0/24"]}, "request": {"ip": "185.220.101.200"}, "match": true},
+    {"name": "outside the range", "when": {"field": "ip", "op": "is", "values": ["185.220.101.0/24"]}, "request": {"ip": "185.220.102.1"}, "match": false},
+    {"name": "address is not", "when": {"field": "ip", "op": "is_not", "values": ["185.220.101.0/24"]}, "request": {"ip": "200.147.3.157"}, "match": true},
+    {"name": "IPv6 range", "when": {"field": "ip", "op": "is", "values": ["2001:db8::/32"]}, "request": {"ip": "2001:db8:1::1"}, "match": true},
+    {"name": "IPv4 value, IPv6 visitor", "when": {"field": "ip", "op": "is", "values": ["10.0.0.0/8"]}, "request": {"ip": "2001:db8:1::1"}, "match": false},
+
+    {"name": "country", "when": {"field": "country", "op": "is", "values": ["BR", "PT"]}, "request": {"ip": "200.147.3.157", "country": "BR"}, "match": true},
+    {"name": "another country", "when": {"field": "country", "op": "is", "values": ["BR"]}, "request": {"ip": "185.220.101.1", "country": "NL"}, "match": false},
+    {"name": "country is not", "when": {"field": "country", "op": "is_not", "values": ["BR"]}, "request": {"ip": "185.220.101.1", "country": "NL"}, "match": true},
+    {"name": "country is not, unknown", "when": {"field": "country", "op": "is_not", "values": ["BR"]}, "request": {"ip": "192.168.7.7", "country": null}, "match": false},
+
+    {"name": "method", "when": {"field": "method", "op": "is", "values": ["POST", "PUT"]}, "request": {"method": "POST"}, "match": true},
+    {"name": "method is not", "when": {"field": "method", "op": "is_not", "values": ["GET", "HEAD"]}, "request": {"method": "DELETE"}, "match": true},
+    {"name": "another method", "when": {"field": "method", "op": "is", "values": ["POST"]}, "request": {"method": "GET"}, "match": false},
+
+    {"name": "tool", "when": {"field": "browser", "op": "contains", "values": ["nikto", "SQLMAP"]}, "request": {"agent": "sqlmap/1.7", "browser": "sqlmap"}, "match": true},
+    {"name": "Go program", "when": {"field": "browser", "op": "contains", "values": ["go-http-client"]}, "request": {"agent": "Go-http-client/2.0", "browser": "Go"}, "match": true},
+    {"name": "Chrome also says Safari", "when": {"field": "browser", "op": "contains", "values": ["Safari"]}, "request": {"agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "browser": "Chrome"}, "match": true},
+    {"name": "not that browser", "when": {"field": "browser", "op": "contains", "values": ["Firefox"]}, "request": {"agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", "browser": "Chrome"}, "match": false},
+    {"name": "does not contain", "when": {"field": "browser", "op": "not_contains", "values": ["Mozilla"]}, "request": {"agent": "curl/8.5.0", "browser": "curl"}, "match": true},
+    {"name": "no User-Agent, contains", "when": {"field": "browser", "op": "contains", "values": ["curl"]}, "request": {"agent": "", "browser": null}, "match": false},
+    {"name": "no User-Agent, does not contain", "when": {"field": "browser", "op": "not_contains", "values": ["Mozilla"]}, "request": {"agent": "", "browser": null}, "match": true}
+  ],
+  "refused": [
+    {"name": "unknown field", "when": {"field": "cookie", "op": "is", "values": ["x"]}},
+    {"name": "wrong comparison", "when": {"field": "ip", "op": "contains", "values": ["10."]}},
+    {"name": "no value", "when": {"field": "path", "op": "is", "values": []}},
+    {"name": "path without a slash", "when": {"field": "path", "op": "is", "values": ["admin"]}},
+    {"name": "glob", "when": {"field": "path", "op": "starts_with", "values": ["/admin/*"]}},
+    {"name": "escape", "when": {"field": "path", "op": "is", "values": ["/%2e"]}},
+    {"name": "placeholder", "when": {"field": "path", "op": "contains", "values": ["{http.vars.x}"]}},
+    {"name": "bad address", "when": {"field": "ip", "op": "is", "values": ["10.0.0.300"]}},
+    {"name": "bad range", "when": {"field": "ip", "op": "is", "values": ["10.0.0.0/40"]}},
+    {"name": "country in full", "when": {"field": "country", "op": "is", "values": ["Brazil"]}},
+    {"name": "method in lower case", "when": {"field": "method", "op": "is", "values": ["post"]}},
+    {"name": "another proxy", "when": {"field": "proxy", "op": "is", "values": ["akamai"]}}
+  ]
+}
