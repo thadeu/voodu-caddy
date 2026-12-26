@@ -81,6 +81,9 @@ func TestBuildCaddyConfig_AccessLogAlwaysOn(t *testing.T) {
 	mustContain(t, blob, "\"request\\u003eremote_ip\":{\"filter\":\"delete\"}")
 	mustContain(t, blob, `"resp_headers":{"filter":"delete"}`)
 
+	// The query string can carry an OAuth token or a magic link.
+	mustContain(t, blob, "\"request\\u003euri\":{\"filter\":\"regexp\",\"regexp\":\"\\\\?.*\",\"value\":\"\"}")
+
 	// What MUST survive the filter (sampler reads these — removing any
 	// silently breaks the HTTP metrics pipeline):
 	if !strings.Contains(blob, `"wrap":{"format":"json"}`) {

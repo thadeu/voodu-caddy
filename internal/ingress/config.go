@@ -111,6 +111,10 @@ func BuildCaddyConfig(routes []Route) map[string]any {
 					//   - duration, size, status survive (the actual metrics)
 					//   - ts + msg survive (debugging without extra cost)
 					//
+					// The query string goes: an OAuth callback or a magic
+					// link carries its token there, and this file stays on
+					// disk for days.
+					//
 					// Removed because nothing in the pipeline reads them:
 					// headers, cookies, TLS info, remote/client IPs,
 					// resp_headers, bytes_read, user_id, logger, level.
@@ -133,6 +137,7 @@ func BuildCaddyConfig(routes []Route) map[string]any {
 							"request>remote_port": map[string]any{"filter": "delete"},
 							"request>client_ip":   map[string]any{"filter": "delete"},
 							"request>proto":       map[string]any{"filter": "delete"},
+							"request>uri":         withoutQuery(),
 							"resp_headers":        map[string]any{"filter": "delete"},
 							"bytes_read":          map[string]any{"filter": "delete"},
 							"user_id":             map[string]any{"filter": "delete"},
@@ -187,6 +192,11 @@ func BuildCaddyConfig(routes []Route) map[string]any {
 	}
 
 	return cfg
+}
+
+// withoutQuery is the log filter that cuts the query string from the URI.
+func withoutQuery() map[string]any {
+	return map[string]any{"filter": "regexp", "regexp": `\?.*`, "value": ""}
 }
 
 // layer4AppConfig builds the `apps.layer4` block for TCP routes: one
