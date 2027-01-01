@@ -523,15 +523,21 @@ func TestRealCaddy_WAF(t *testing.T) {
 func TestRealCaddy_AcceptsEveryField(t *testing.T) {
 	c := startCaddy(t)
 
-	values := map[string]string{"ip": "10.0.0.0/8", "method": "GET", "path": "/a", "browser": "a.b(c", "proxy": "cloudflare", "country": "BR"}
+	values := map[string]string{"ip": "10.0.0.0/8", "method": "GET", "path": "/a", "browser": "a.b(c", "proxy": "cloudflare", "country": "BR", "host": "a.test"}
 
 	var rules []Rule
 
 	for field, ops := range conditionOps {
 		for _, op := range ops {
+			value := values[field]
+
+			if strings.HasSuffix(op, "matches") {
+				value = `^a{1,2}|b\.c$`
+			}
+
 			rules = append(rules, Rule{
 				ID: field + "_" + op, Action: ActionBlock,
-				When: []Condition{{Field: field, Op: op, Values: []string{values[field]}}},
+				When: []Condition{{Field: field, Op: op, Values: []string{value}}},
 			})
 		}
 	}

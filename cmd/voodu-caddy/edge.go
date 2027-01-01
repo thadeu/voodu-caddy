@@ -23,11 +23,15 @@ const (
 
 // edgeStatus is what `settings`, `waf` and `status` answer.
 type edgeStatus struct {
-	SettingsVersion int64              `json:"settings_version"`
-	WAFVersion      int64              `json:"waf_version"`
-	WAFMode         string             `json:"waf_mode"`
-	Inactive        []ingress.Inactive `json:"inactive_rules,omitempty"`
-	CountryDB       string             `json:"country_db,omitempty"`
+	SettingsVersion int64  `json:"settings_version"`
+	WAFVersion      int64  `json:"waf_version"`
+	WAFMode         string `json:"waf_mode"`
+
+	// WAFSchema tells a console which rules it can send here.
+	WAFSchema int `json:"waf_schema"`
+
+	Inactive  []ingress.Inactive `json:"inactive_rules,omitempty"`
+	CountryDB string             `json:"country_db,omitempty"`
 
 	// Degraded says why the last reload left the WAF or the settings out.
 	Degraded string `json:"degraded,omitempty"`
@@ -165,6 +169,7 @@ func statusOf(state ingress.State, degraded string) edgeStatus {
 		SettingsVersion: state.Settings.Version,
 		WAFVersion:      state.WAF.Version,
 		WAFMode:         state.WAF.Mode,
+		WAFSchema:       ingress.WAFSchema,
 		Inactive:        inactive,
 		Degraded:        degraded,
 	}

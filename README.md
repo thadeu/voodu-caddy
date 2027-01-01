@@ -403,11 +403,16 @@ headers or cookies. Turning the log off deletes its files.
 | Field | Operators |
 |---|---|
 | `ip` (ranges too), `country`, `method` | `is`, `is_not` |
-| `path` | `is`, `is_not`, `starts_with`, `contains` |
-| `browser` (the User-Agent) | `contains`, `not_contains` |
+| `host`, `path`, `browser` (the User-Agent) | `is`, `is_not`, `starts_with`, `ends_with`, `contains`, `not_contains`, `matches`, `not_matches` |
 | `proxy` (only `cloudflare`) | `is`, `is_not` |
 
 - Every condition must be true. Any value of a condition is enough.
+- `*.example.com`, in `hosts` or in a `host` condition with `is` or `is_not`,
+  is `example.com` and everything under it, however deep.
+- `matches` takes a regular expression ([RE2 syntax](https://github.com/google/re2/wiki/Syntax)).
+  It ignores case, and finds the pattern anywhere unless it has `^` or `$`.
+- `status` answers `waf_schema`, the version of the rules that it reads. `host`,
+  the wildcards and the last comparisons need 2.
 - From top to bottom, the first `allow` or `block` decides. `record` only
   marks the request. `slow_down` runs last and answers 429 above
   `limit: { "requests": 100, "window_seconds": 60 }`, counted per

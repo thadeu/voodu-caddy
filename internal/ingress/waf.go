@@ -43,7 +43,7 @@ type WAF struct {
 }
 
 // Rule matches when every condition is true and the host is one of Hosts
-// (none means all).
+// (none means all). A host may be a wildcard, see hostPattern.
 type Rule struct {
 	ID        string      `json:"id"`
 	Name      string      `json:"name,omitempty"`
@@ -75,14 +75,36 @@ type Inactive struct {
 	Reason string `json:"reason"`
 }
 
-// conditionOps lists the comparisons of each field.
+// WAFSchema is the version of the rules that this plugin reads, and `status`
+// answers it. One rule that the plugin cannot read refuses them all, so a
+// console leaves out what is newer than this number.
+//
+//	1  the first one
+//	2  the field host, wildcards in hosts, and every comparison of textOps
+const WAFSchema = 2
+
+// textOps are the comparisons of a field that is free text.
+var textOps = []string{
+	"is", "is_not", "starts_with", "ends_with", "contains", "not_contains", "matches", "not_matches",
+}
+
+// conditionOps lists the comparisons of each field. A console that compares
+// the name of a country sends the codes that it found.
 var conditionOps = map[string][]string{
 	"ip":      {"is", "is_not"},
 	"country": {"is", "is_not"},
 	"method":  {"is", "is_not"},
-	"path":    {"is", "is_not", "starts_with", "contains"},
-	"browser": {"contains", "not_contains"},
+	"host":    textOps,
+	"path":    textOps,
+	"browser": textOps,
 	"proxy":   {"is", "is_not"},
+}
+
+// opposites gives the comparison that each negation turns around.
+var opposites = map[string]string{
+	"is_not":       "is",
+	"not_contains": "contains",
+	"not_matches":  "matches",
 }
 
 var (
@@ -92,8 +114,9 @@ var (
 )
 
 const (
-	maxRules  = 200
-	maxValues = 1000
+	maxRules   = 200
+	maxValues  = 1000
+	maxPattern = 500
 )
 
 // Validate refuses the whole WAF on the first bad rule. One rule that
@@ -143,6 +166,12 @@ func (r Rule) validate() error {
 		return fmt.Errorf("a rule needs a condition")
 	}
 
+	for _, host := range r.Hosts {
+		if !isHost(host) {
+			return fmt.Errorf("%q is not a host or a wildcard", host)
+		}
+	}
+
 	for _, condition := range r.When {
 		if err := condition.validate(); err != nil {
 			return err
@@ -179,6 +208,10 @@ func (c Condition) validate() error {
 // accepts checks one value. A path takes no glob or escape character:
 // Caddy would read it as a pattern and match something else.
 func (c Condition) accepts(value string) bool {
+	if c.base() == "matches" {
+		return isPattern(value)
+	}
+
 	switch c.Field {
 	case "ip":
 		return isAddress(value)
@@ -191,12 +224,49 @@ func (c Condition) accepts(value string) bool {
 			return false
 		}
 
-		return c.Op == "contains" || strings.HasPrefix(value, "/")
+		return c.base() == "contains" || c.Op == "ends_with" || strings.HasPrefix(value, "/")
+	case "host":
+		if c.base() == "is" {
+			return isHost(value)
+		}
+
+		return isHostText(value)
 	case "proxy":
 		return value == "cloudflare"
 	default:
 		return strings.TrimSpace(value) != "" && len(value) <= 200
 	}
+}
+
+// base is the comparison without its negation.
+func (c Condition) base() string {
+	if op, negated := opposites[c.Op]; negated {
+		return op
+	}
+
+	return c.Op
+}
+
+// isPattern says if Caddy can compile the value. Each one is compiled alone:
+// "a)|(b" is valid only inside the group that anyOf puts around it.
+func isPattern(value string) bool {
+	if strings.TrimSpace(value) == "" || len(value) > maxPattern {
+		return false
+	}
+
+	_, err := regexp.Compile(value)
+
+	return err == nil
+}
+
+// isHost accepts a name, or a wildcard for everything under one.
+func isHost(value string) bool {
+	return isHostText(strings.TrimPrefix(value, "*."))
+}
+
+// isHostText refuses what no host has. Caddy would read { as a placeholder.
+func isHostText(value string) bool {
+	return value != "" && len(value) <= 253 && !strings.ContainsAny(value, "*{}/\\ \t\r\n")
 }
 
 // Active returns the rules that can run now, and the ones left out.
@@ -386,18 +456,21 @@ func notMatchers(matcher map[string]any) []map[string]any {
 func (r Rule) matcher(geoDB string) map[string]any {
 	set := map[string]any{}
 
-	if len(r.Hosts) > 0 {
+	switch {
+	case slices.ContainsFunc(r.Hosts, func(host string) bool { return strings.HasPrefix(host, "*.") }):
+		set["vars_regexp"] = hostRegexp(hostPattern(r.Hosts))
+	case len(r.Hosts) > 0:
 		set["host"] = r.Hosts
 	}
 
-	opposites := make([]map[string]any, 0, len(r.When))
+	failures := make([]map[string]any, 0, len(r.When))
 
 	for _, condition := range r.When {
-		opposites = append(opposites, condition.opposite(geoDB))
+		failures = append(failures, condition.opposite(geoDB))
 	}
 
-	if len(opposites) > 0 {
-		set["not"] = opposites
+	if len(failures) > 0 {
+		set["not"] = failures
 	}
 
 	return set
@@ -407,7 +480,7 @@ func (r Rule) matcher(geoDB string) map[string]any {
 func (c Condition) opposite(geoDB string) map[string]any {
 	set := c.matcher(geoDB)
 
-	if c.Op == "is_not" || c.Op == "not_contains" {
+	if c.Op != c.base() {
 		return set
 	}
 
@@ -426,13 +499,19 @@ func (c Condition) matcher(geoDB string) map[string]any {
 		}}
 	case "method":
 		return map[string]any{"method": c.Values}
+	case "host":
+		return map[string]any{"vars_regexp": hostRegexp(c.pattern())}
 	case "path":
+		if c.base() == "matches" {
+			return map[string]any{"path_regexp": map[string]any{"pattern": c.pattern()}}
+		}
+
 		return map[string]any{"path": c.pathPatterns()}
 	case "proxy":
 		return map[string]any{"remote_ip": map[string]any{"ranges": cloudflareRanges}}
 	default:
 		return map[string]any{"header_regexp": map[string]any{
-			"User-Agent": map[string]any{"pattern": "(?i)" + anyOf(c.Values)},
+			"User-Agent": map[string]any{"pattern": c.pattern()},
 		}}
 	}
 }
@@ -451,9 +530,11 @@ func (c Condition) pathPatterns() []string {
 	patterns := make([]string, 0, len(c.Values))
 
 	for _, value := range c.Values {
-		switch c.Op {
+		switch c.base() {
 		case "starts_with":
 			value += "*"
+		case "ends_with":
+			value = "*" + value
 		case "contains":
 			value = "*" + value + "*"
 		}
@@ -464,14 +545,63 @@ func (c Condition) pathPatterns() []string {
 	return patterns
 }
 
-func anyOf(values []string) string {
-	quoted := make([]string, 0, len(values))
-
-	for _, value := range values {
-		quoted = append(quoted, regexp.QuoteMeta(value))
+// pattern is the condition as a regular expression that ignores case.
+func (c Condition) pattern() string {
+	switch c.base() {
+	case "matches":
+		return "(?i)" + anyOf(c.Values)
+	case "starts_with":
+		return "(?i)^" + anyOf(quoted(c.Values))
+	case "ends_with":
+		return "(?i)" + anyOf(quoted(c.Values)) + "$"
+	case "contains":
+		return "(?i)" + anyOf(quoted(c.Values))
 	}
 
-	return strings.Join(quoted, "|")
+	if c.Field == "host" {
+		return hostPattern(c.Values)
+	}
+
+	return "(?i)^" + anyOf(quoted(c.Values)) + "$"
+}
+
+// hostPattern matches whole hosts. "*.a.test" is a.test and everything under
+// it, however deep. The wildcard of Caddy stands for one label only, so it
+// would let x.y.a.test go around the rule.
+func hostPattern(hosts []string) string {
+	patterns := make([]string, 0, len(hosts))
+
+	for _, host := range hosts {
+		name, wildcard := strings.CutPrefix(host, "*.")
+		pattern := regexp.QuoteMeta(name)
+
+		if wildcard {
+			pattern = `(?:.+\.)?` + pattern
+		}
+
+		patterns = append(patterns, pattern)
+	}
+
+	return "(?i)^" + anyOf(patterns) + "$"
+}
+
+// hostRegexp compares the host of the request, without its port.
+func hostRegexp(pattern string) map[string]any {
+	return map[string]any{"{http.request.host}": map[string]any{"pattern": pattern}}
+}
+
+func anyOf(patterns []string) string {
+	return "(?:" + strings.Join(patterns, "|") + ")"
+}
+
+func quoted(values []string) []string {
+	out := make([]string, 0, len(values))
+
+	for _, value := range values {
+		out = append(out, regexp.QuoteMeta(value))
+	}
+
+	return out
 }
 
 func (s *Store) wafPath() string { return filepath.Join(s.Root, "waf.json") }

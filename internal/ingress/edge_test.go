@@ -112,6 +112,7 @@ func TestWAF_Validate(t *testing.T) {
 		"action":           {ID: "a", Action: "drop", When: when("ip", "is", "1.1.1.1")},
 		"id":               {ID: "a b", Action: ActionBlock, When: when("ip", "is", "1.1.1.1")},
 		"no limit":         {ID: "a", Action: ActionSlow},
+		"glob in a host":   {ID: "a", Action: ActionBlock, When: when("ip", "is", "1.1.1.1"), Hosts: []string{"api.*.test"}},
 	}
 
 	for name, rule := range bad {
